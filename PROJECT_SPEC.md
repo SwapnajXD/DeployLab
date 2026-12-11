@@ -1,0 +1,42 @@
+# DeployLab project specification
+
+DeployLab is a stateless web workload for demonstrating deployments, request routing, scaling, and recovery. The first target is the AWS Infrastructure Automation Platform on EC2, Docker, and an ALB. Kubernetes GitOps compatibility is a later milestone. Use Python, Flask, Gunicorn, HTML, CSS, vanilla JavaScript, pytest, Docker, GitHub Actions, Trivy, and Prometheus exposition. Keep persistent storage and external runtime services out of the application.
+
+## HTTP and runtime contract
+
+| Interface | Planned behavior |
+| --- | --- |
+| Listener | Bind `0.0.0.0` in the container. Production image defaults to `PORT=80` for AWS host/ALB port `8080`. A later Kubernetes deployment explicitly sets `PORT=3000` for Service port `80`. Local users can override `PORT`, including to the legacy `8000`. Verify that the AWS runtime permits non-root binding on port 80. |
+| `GET /` | Dashboard and AWS compatibility check. Return HTTP 200 when ready and 503 while unready. Show release, runtime identity, uptime, and placement when available. |
+| `GET /healthz` | Liveness. Return 200 while the process can serve requests. Keep it independent of readiness, metadata, and external services. |
+| `GET /readyz` | Return 200 when accepting traffic and 503 during startup or drain while the listener is available. Keep the body small and the check independent of optional metadata and experiment load. |
+| `GET /version` | Return JSON with `version`, `gitSha`, `buildTime`, `environment`, and `hostname`. Report the actual registry digest only if supplied as trusted deployment metadata. The CI release record links each registry digest to its source SHA. |
+| `GET /api/runtime` | Return observed container hostname, uptime from a monotonic clock scoped to container application startup, deployment environment, region, availability zone, and EC2 instance ID when available. Include the responding identity and a server-generated request ID. Dashboard repeats the request on demand with caching disabled so users can observe routing across backends. |
+| `GET /metrics` | Prometheus exposition. Preserve `http_requests_total` and `http_request_duration_seconds` with `method`, `route`, and `status` labels. Use bounded method and route values with a single unmatched route. Exclude liveness, readiness, and metrics scrapes from HTTP request series. |
+
+Bake `APP_VERSION`, full `GIT_SHA`, and UTC `BUILD_TIME` from the actual release build and set equivalent OCI labels. Runtime settings are `PORT`, `APP_ENV`, `LOG_LEVEL`, optional `AWS_REGION`, `AVAILABILITY_ZONE`, and `IMAGE_DIGEST`, plus `ENABLE_EXPERIMENTS` and secret `EXPERIMENT_TOKEN`. `APP_ENV` can default to `local` for local runs. Missing deployed environment or placement fields remain unavailable. Validate typed settings early. Keep release fields tied to the image build and use an explicit allowlist for all public output. Use the observed OS hostname when EC2 identity is unavailable. Never derive placement from application defaults, client headers, or image tags.
+
+Use IMDSv2 for optional EC2 discovery. Use only the fixed link-local endpoint and the token and instance identity document paths. Extract only region, availability zone, and instance ID. Disable redirects and proxy handling, cap response size and total discovery time, avoid per-request metadata lookups, and cache the sanitized result in memory. Explicit region/AZ settings take precedence. Token or metadata failure leaves the app healthy and the missing fields unavailable. Keep IMDS tokens and raw documents private.
+
+## Production behavior
+
+- Run Gunicorn directly as PID 1 with a pinned base and non-root UID/GID compatible with `10001`. Verify SIGTERM stops admission, transitions readiness, drains in-flight work, and exits within the configured stop budget. Exercise Kubernetes compatibility with a read-only root filesystem and dropped capabilities at port 3000. Keep the request path responsive during CPU work.
+- Emit one JSON record per line to stdout/stderr, including timestamp, level, event, release, and safe request correlation fields where applicable. Use allowlisted fields and route templates. Exclude credentials, arbitrary input, query strings, and raw headers. Verify metrics represent the entire container under the supported Gunicorn configuration, including during concurrent traffic.
+- Offer `POST /api/experiments/cpu` and `POST /api/experiments/logs` only when explicitly enabled. Require a server-side bearer secret for both, reject enabled configuration without a valid secret, and keep the token out of client assets and every log or response. Use fixed CPU work and fixed log events. Initial hard caps are 1 CPU job per container at a time, at most 1 second of CPU and 2 seconds elapsed per job, a shared admission limit of 1 accepted experiment per 5 seconds per container, at most 10 records per log call, and at most 1 KiB per request body. Reject invalid input and excess work immediately. Keep CPU work outside request-serving threads, enforce limits across the supported Gunicorn workers, and terminate experiment work on shutdown. Deployment-level CPU and memory limits remain part of later rollout validation.
+
+## Release contract
+
+- Pull requests run pytest, build the production container, smoke-test key routes and shutdown, and gate on Trivy findings. Proposed gate is fixable `HIGH` and `CRITICAL` vulnerabilities, with the report retained. PR jobs have read-only permissions and no registry credentials.
+- Trusted releases build once, test and scan that artifact, publish it to ECR via GitHub OIDC and to GHCR via a scoped GitHub token, then verify each registry digest separately. Record release version, build timestamp, full source commit, and both registry-qualified digest references. Publish full `sha-<40 hex>` and release version tags for discovery. Deploy and roll back by digest.
+- AWS handoff supplies the private ECR `repository@sha256:<64 hex>` and full app source commit to the existing Ansible artifact workflow. The platform owns the schema-v1 manifest, including `ansible_source_commit`, `ansible_artifact_key`, and `ansible_artifact_sha256`. GitOps handoff provides the GHCR digest and full SHA tag for a separately reviewed config change after integration approval.
+
+## Milestones and acceptance criteria
+
+| Milestone | Acceptance criteria |
+| --- | --- |
+| 0 · Planning | Audit the local app and both platform contracts. Record compatible interfaces, gaps, and remaining inputs in the three planning documents. |
+| 1 · Core app | Flask dashboard and runtime, release, and probe routes pass pytest. Local identity and uptime are real, unavailable inputs are represented explicitly, failed or slow IMDSv2 discovery stays within the tested deadline, and `/` returns 200 when ready. |
+| 2 · Telemetry and experiments | Prometheus format and GitOps metric names/labels pass tests. JSON logs are parseable and secret-free. Tests exercise disabled access, missing and invalid authentication, CPU deadlines, input and log bounds, concurrent rejection, and probe responsiveness during experiments. |
+| 3 · Container and release automation | Reproducible inputs and a pinned production image. Smoke tests prove non-root service on AWS port 80 and on port 3000 under Kubernetes-equivalent security settings, correct build metadata, and bounded SIGTERM drain. GitHub Actions gates the exact image with pytest, smoke tests, and Trivy. After publication is authorized and credentials are configured, both registries return verified digests linked to the same commit. |
+| 4 · AWS dev integration | In a separately approved deployment, the existing manifest validates, ASG bootstrap and SSM deployment run the same digest and receive equivalent settings, and the ALB reports healthy targets. Verify `/version` against the manifest, observe distinct responding instances through the ALB after scale-out, recover from instance replacement, and verify rollback via a prior manifest. Document observed metadata and any approved telemetry path. |
+| 5 · Kubernetes readiness and integration | First validate the image against the chart’s probes, security settings, resource budget, scrape contract, and digest pinning in an isolated test. A separately approved rollout uses a reviewed digest promotion and verifies Argo sync, readiness, metrics per replica, and rollback. Preserve the current demo until a replacement is explicitly approved. |
