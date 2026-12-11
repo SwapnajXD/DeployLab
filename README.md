@@ -1,85 +1,35 @@
-# Personal Project WebApp
+# DeployLab
 
-A simple Node.js and Express personal project packaged with Docker.
+DeployLab is a stateless Flask and Gunicorn playground for observing deployments, routing, scaling, and recovery. Its dashboard shows live runtime and release metadata, request latency, health probes, and optional workload experiments.
 
-## Tech Stack
+## Run locally
 
-- Node.js
-- Express
-- Docker
+```sh
+python3.14 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+env PORT=3000 .venv/bin/python -m deploylab
+```
 
-## Project Structure
+Open `http://localhost:3000/`. CPU and test-log experiments are disabled by default.
 
-- Dockerfile
-- package.json
-- server.js
-- public/index.html
+## Run in Docker
 
-## AWS Deployment Guide (No Command Snippets)
+```sh
+docker build -t deploylab:local .
+docker run --rm -p 127.0.0.1:3000:80 deploylab:local
+```
 
-This project is best deployed on AWS by using Amazon ECR for container storage and Amazon ECS Fargate for running the container.
+The production image runs as a non-root user on container port `80` by default. Set `PORT=3000` for the GitOps listener.
 
-### 1. Prepare AWS Account
+## API
 
-- Create or use an AWS account.
-- Create an IAM user or role with access to ECR, ECS, CloudWatch Logs, and networking resources.
-- Choose your AWS region.
+| Endpoint | Purpose |
+| --- | --- |
+| `/` | Dashboard for browsers and readiness response for health-check clients |
+| `/healthz` | Liveness |
+| `/readyz` | Readiness |
+| `/api/runtime` | Runtime metadata and responding instance identity |
+| `/version` | Build and release metadata |
+| `/metrics` | Prometheus metrics |
 
-### 2. Create a Container Repository in ECR
-
-- Open Amazon ECR in the AWS Console.
-- Create a private repository for this app, for example personal-project-webapp.
-- Note the repository URI shown by AWS.
-
-### 3. Build and Push Your Docker Image
-
-- Build your Docker image from this project.
-- Authenticate Docker to your ECR registry.
-- Tag your image using the ECR repository URI.
-- Push the tagged image to ECR.
-
-### 4. Create an ECS Cluster
-
-- Open Amazon ECS.
-- Create a new cluster using the Fargate option.
-- Keep default settings unless you need custom networking.
-
-### 5. Create an ECS Task Definition
-
-- Create a new task definition for Fargate.
-- Set the container image to the ECR image URI.
-- Set container port to 8000.
-- Add CloudWatch log configuration for easier troubleshooting.
-- Allocate CPU and memory suitable for a small app.
-
-### 6. Create an ECS Service
-
-- Create a service from the task definition.
-- Choose desired task count (start with one).
-- Select your VPC and subnets.
-- Attach a security group that allows inbound traffic to your app port, usually through a load balancer.
-
-### 7. Add a Load Balancer (Recommended)
-
-- Create or attach an Application Load Balancer.
-- Configure a listener for HTTP on port 80.
-- Point the target group to your ECS service tasks on port 8000.
-- Use health checks to confirm the container is running.
-
-### 8. Verify Deployment
-
-- Wait for ECS tasks to become healthy.
-- Open the load balancer DNS name in your browser.
-- Confirm the personal project page loads.
-
-### 9. Update Workflow
-
-- For each change, rebuild the image and push a new version to ECR.
-- Update the ECS service to use the latest task definition revision.
-- ECS will roll out the new container version.
-
-## Notes
-
-- The app serves static content from public/index.html.
-- If you need HTTPS, attach an ACM certificate to the load balancer listener.
-- For lower cost and simple testing, you can also deploy this container on a single EC2 instance with Docker.
+See the [project specification](PROJECT_SPEC.md), [image release guide](docs/RELEASE.md), and [verification status](docs/STATUS.md).
