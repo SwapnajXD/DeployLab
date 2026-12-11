@@ -1,0 +1,136 @@
+name: Validate and publish image
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  TRIVY_IMAGE: aquasec/trivy:0.74.0@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      archive: ${{ steps.archive.outputs.name }}
+      archive_sha: ${{ steps.archive.outputs.sha }}
+      image_id: ${{ steps.archive.outputs.image_id }}
+      version: ${{ steps.build.outputs.version }}
+      build_time: ${{ steps.build.outputs.build_time }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.14'
+      - name: Test backend, frontend serving and release contracts
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -B -m pytest -q
+          node --check deploylab/static/dashboard.js
+      - name: Build once from the checked-out commit
+        id: build
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          version="v0.0.0-sha.${GITHUB_SHA}"
+          build_time=$(date -u +%FT%TZ)
+          git archive --format=tar "$GITHUB_SHA" | docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
+            --build-arg "APP_VERSION=$version" --build-arg "GIT_SHA=$GITHUB_SHA" --build-arg "BUILD_TIME=$build_time" \
+            --tag "deploylab:sha-$GITHUB_SHA" -
+          printf 'version=%s\nbuild_time=%s\n' "$version" "$build_time" >> "$GITHUB_OUTPUT"
+      - name: Save and smoke-test the image
+        id: archive
+        env:
+          RELEASE_VERSION: ${{ steps.build.outputs.version }}
+          BUILD_TIME: ${{ steps.build.outputs.build_time }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/deploylab"
+          image="deploylab:sha-$GITHUB_SHA"
+          image_id=$(docker image inspect --format '{{.Id}}' "$image")
+          docker save --output "$RUNNER_TEMP/deploylab/image.tar" "$image"
+          sha=$(sha256sum "$RUNNER_TEMP/deploylab/image.tar" | cut -d ' ' -f1)
+          bash scripts/container-smoke.sh "$image_id"
+          jq -n --arg source_commit "$GITHUB_SHA" --arg version "$RELEASE_VERSION" --arg build_time "$BUILD_TIME" \
+            --arg image_id "$image_id" --arg archive_sha256 "$sha" \
+            '$ARGS.named' > "$RUNNER_TEMP/deploylab/validated.json"
+          printf 'name=validated-image-%s\nsha=%s\nimage_id=%s\n' "$GITHUB_RUN_ATTEMPT" "$sha" "$image_id" >> "$GITHUB_OUTPUT"
+      - name: Generate SPDX SBOM and gate on fixable high and critical vulnerabilities
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/deploylab"
+          mkdir "$work/reports"
+          docker run --rm -v "$work/image.tar:/image.tar:ro" -v "$work/reports:/evidence" "$TRIVY_IMAGE" \
+            image --input /image.tar --format spdx-json --output /evidence/sbom.spdx.json
+          docker run --rm -v "$work/image.tar:/image.tar:ro" -v "$work/reports:/evidence" "$TRIVY_IMAGE" \
+            image --input /image.tar --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 --no-progress \
+            --format json --output /evidence/trivy.json
+          test -s "$work/reports/sbom.spdx.json"
+          test -s "$work/reports/trivy.json"
+          test "$(sha256sum "$work/image.tar" | cut -d ' ' -f1)" = "$ARCHIVE_SHA"
+        env:
+          ARCHIVE_SHA: ${{ steps.archive.outputs.sha }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() && steps.archive.outcome == 'success' }}
+        with:
+          name: security-evidence-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/deploylab/reports/sbom.spdx.json
+            ${{ runner.temp }}/deploylab/reports/trivy.json
+          if-no-files-found: warn
+          retention-days: 30
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name == 'push' && github.ref_protected && github.ref == 'refs/heads/main'
+        with:
+          name: ${{ steps.archive.outputs.name }}
+          path: |
+            ${{ runner.temp }}/deploylab/image.tar
+            ${{ runner.temp }}/deploylab/validated.json
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-ghcr:
+    needs: validate
+    if: needs.validate.result == 'success' && github.event_name == 'push' && github.ref_protected && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: ghcr-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.validate.outputs.archive }}
+          path: ${{ runner.temp }}/deploylab
+      - name: Publish and verify GHCR digest
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          ARCHIVE_SHA: ${{ needs.validate.outputs.archive_sha }}
+          IMAGE_ID: ${{ needs.validate.outputs.image_id }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          BUILD_TIME: ${{ needs.validate.outputs.build_time }}
+        run: |
+          set -euo pipefail
+          trap 'docker logout ghcr.io' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          python3 scripts/release_image.py ghcr "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/deploylab" "$RUNNER_TEMP/deploylab" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ghcr-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deploylab/release.json
+          if-no-files-found: error
