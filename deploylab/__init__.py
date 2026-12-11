@@ -16,7 +16,7 @@ def create_app(settings=None, *, started_at=None):
         raise ValueError("DeployLab requires a single Gunicorn worker and an in-memory metrics registry")
     settings = settings if settings is not None else Settings.load()
     runtime = Runtime(settings, monotonic() if started_at is None else started_at)
-    app = Flask(__name__, static_folder=None)
+    app = Flask(__name__)
     app.config.update(PORT=settings.port)
     app.extensions["deploylab_runtime"] = runtime
     instrument(app, settings, runtime)

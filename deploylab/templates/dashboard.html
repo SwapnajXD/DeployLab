@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DeployLab — Infrastructure playground</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+  <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
+</head>
+<body data-experiments="{{ 'enabled' if experiments else 'disabled' }}">
+  <a class="skip-link" href="#main">Skip to dashboard</a>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="#main"><span class="brand-mark" aria-hidden="true"></span>DeployLab</a>
+      <nav aria-label="Dashboard sections">
+        <a href="#runtime">Runtime</a>
+        <a href="#experiments">Experiments</a>
+        <a href="#api">API</a>
+      </nav>
+      <div class="topbar-actions">
+        <span class="badge" id="deployment-status" role="status"><span class="dot"></span><span id="deployment-label">Checking</span></span>
+        <button class="button theme-toggle" id="theme" type="button" aria-pressed="false" aria-label="Light theme" title="Switch theme"><span aria-hidden="true">☼</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap dashboard" id="main">
+    <div class="page-title">
+      <div>
+        <h1>Infrastructure playground</h1>
+        <p>Inspect this deployment and send live requests.</p>
+      </div>
+      <button class="button" id="refresh" type="button"><span aria-hidden="true">↻</span> Refresh overview</button>
+    </div>
+    <noscript><p class="notice">Enable JavaScript to use the dashboard. The API links are available below.</p></noscript>
+    <p id="snapshot-error" class="notice" role="status" hidden></p>
+
+    <dl class="overview" aria-label="Deployment overview">
+      <div class="stat"><dt><span class="stat-mark" aria-hidden="true"></span>Platform</dt><dd id="platform">Loading…</dd></div>
+      <div class="stat"><dt><span class="stat-mark" aria-hidden="true"></span>Environment</dt><dd id="environment">Loading…</dd></div>
+      <div class="stat"><dt><span class="stat-mark" aria-hidden="true"></span>Release</dt><dd id="release">Loading…</dd></div>
+      <div class="stat"><dt><span class="stat-mark" aria-hidden="true"></span>Uptime</dt><dd id="uptime">Loading…</dd></div>
+    </dl>
+
+    <div class="workspace">
+      <section class="panel" id="runtime" aria-labelledby="runtime-heading">
+        <div class="panel-heading">
+          <h2 id="runtime-heading">Runtime metadata</h2>
+          <a class="endpoint" href="/api/runtime">/api/runtime <span aria-hidden="true">↗</span></a>
+        </div>
+        <dl class="metadata">
+          <div><dt>Hostname</dt><dd id="hostname">Loading…</dd></div>
+          <div><dt>Instance / pod</dt><dd id="instance">Loading…</dd></div>
+          <div><dt>Region</dt><dd id="region">Loading…</dd></div>
+          <div><dt>Availability zone</dt><dd id="zone">Loading…</dd></div>
+          <div class="wide"><dt>Git revision <span id="release-source"></span></dt><dd id="revision">Loading…</dd></div>
+        </dl>
+      </section>
+
+      <section class="panel routing" aria-labelledby="routing-heading">
+        <div class="panel-heading">
+          <h2 id="routing-heading">Request routing</h2>
+          <button class="button accent" id="send" type="button">Send request <span aria-hidden="true">→</span></button>
+        </div>
+        <div class="route-track" aria-live="polite">
+          <div><span>Responding instance</span><strong id="responding-instance">Awaiting request</strong></div>
+        </div>
+        <dl class="routing-result" aria-live="polite">
+          <div class="wide"><dt>Request ID</dt><dd id="request-id">—</dd></div>
+          <div><dt>HTTP status</dt><dd id="routing-status">—</dd></div>
+          <div><dt>Response latency</dt><dd id="latency">—</dd></div>
+        </dl>
+      </section>
+
+      <section class="panel" aria-labelledby="probes-heading">
+        <div class="panel-heading"><h2 id="probes-heading">Health probes</h2></div>
+        <div class="probe">
+          <div><h3>Liveness</h3><a class="endpoint" href="/healthz">/healthz <span aria-hidden="true">↗</span></a></div>
+          <span class="badge" id="health-state" role="status">Checking</span>
+          <button class="button small" id="health" type="button">Check<span class="sr-only"> liveness</span></button>
+        </div>
+        <div class="probe">
+          <div><h3>Readiness</h3><a class="endpoint" href="/readyz">/readyz <span aria-hidden="true">↗</span></a></div>
+          <span class="badge" id="ready-state" role="status">Checking</span>
+          <button class="button small" id="ready" type="button">Check<span class="sr-only"> readiness</span></button>
+        </div>
+      </section>
+
+      <section class="panel" id="experiments" aria-labelledby="experiments-heading">
+        <div class="panel-heading">
+          <h2 id="experiments-heading">Workload experiments</h2>
+          <span class="badge" id="experiment-state" role="status">{{ 'Checking' if experiments else 'Disabled' }}</span>
+        </div>
+        <p class="experiment-note" id="experiment-note">{{ 'Supply a bearer token for each run.' if experiments else 'Experiments are disabled on this deployment.' }}</p>
+        <fieldset id="experiment-inputs" disabled>
+          <legend class="sr-only">Experiment inputs</legend>
+          <div class="token-row" {% if not experiments %}hidden{% endif %}>
+            <label for="token">Bearer token</label>
+            <input id="token" type="password" maxlength="256" autocomplete="off" spellcheck="false" aria-describedby="experiment-note">
+          </div>
+          <div class="experiment-actions">
+            <div class="experiment-control"><label for="duration">CPU duration (ms)</label><div><input id="duration" type="number" min="1" max="1000" step="1" value="100"><button class="button small" id="cpu" type="button" disabled>Run CPU</button></div></div>
+            <div class="experiment-control"><label for="count">Log records</label><div><input id="count" type="number" min="1" max="10" step="1" value="3"><button class="button small" id="logs" type="button" disabled>Emit logs</button></div></div>
+          </div>
+        </fieldset>
+      </section>
+    </div>
+
+    <section class="panel console" aria-labelledby="console-heading">
+      <div class="panel-heading">
+        <h2 id="console-heading"><span class="prompt" aria-hidden="true">›_</span> Response console</h2>
+        <button class="button small" id="clear" type="button" disabled>Clear</button>
+      </div>
+      <p class="console-empty" id="console-empty">Responses appear here after you send a request or run a check.</p>
+      <ol id="responses" aria-label="Recent responses"></ol>
+      <span class="sr-only" id="console-announcement" role="status"></span>
+    </section>
+
+    <footer id="api" class="api-links" aria-label="API and metrics">
+      <strong>API &amp; metrics</strong>
+      <a href="/api/runtime">/api/runtime</a><a href="/version">/version</a><a href="/healthz">/healthz</a>
+      <a href="/readyz">/readyz</a><a href="/metrics">/metrics <span aria-hidden="true">↗</span></a>
+    </footer>
+  </main>
+</body>
+</html>

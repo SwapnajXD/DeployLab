@@ -1,10 +1,24 @@
-from flask import Blueprint, g
+from flask import Blueprint, g, make_response, render_template, request
 
 
 def core_routes(settings, runtime):
     routes = Blueprint("core", __name__)
 
     @routes.get("/")
+    def index():
+        accepted = request.accept_mimetypes
+        if accepted["text/html"] > accepted["application/json"]:
+            response = make_response(render_template("dashboard.html", experiments=settings.experiments),
+                                     200 if runtime.ready else 503)
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            )
+        else:
+            response = make_response(*ready())
+        response.vary.add("Accept")
+        return response
+
     @routes.get("/readyz")
     def ready():
         if runtime.ready:
