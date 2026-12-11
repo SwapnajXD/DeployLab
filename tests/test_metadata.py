@@ -4,9 +4,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 from time import monotonic, sleep
 
-from deploylab import create_app, runtime
-from deploylab.config import Settings
-from deploylab.runtime import Placement
+import runtime
+from config import Settings
+from deploylab import create_app
+from runtime import Placement
 
 
 @contextmanager

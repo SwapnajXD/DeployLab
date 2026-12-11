@@ -33,7 +33,7 @@ jobs:
         run: |
           python -m pip install -r requirements-dev.txt
           python -B -m pytest -q
-          node --check deploylab/static/dashboard.js
+          node --check static/dashboard.js
       - name: Build once from the checked-out commit
         id: build
         run: |

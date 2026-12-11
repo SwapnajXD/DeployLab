@@ -2,6 +2,8 @@
 
 DeployLab is a stateless Flask and Gunicorn playground for observing deployments, routing, scaling, and recovery. Its dashboard shows live runtime and release metadata, request latency, health probes, and optional workload experiments.
 
+The application starts from `deploylab.py` at the repository root. The dashboard template lives in `templates/`, and its CSS and JavaScript live in `static/`.
+
 ## Run locally
 
 ```sh

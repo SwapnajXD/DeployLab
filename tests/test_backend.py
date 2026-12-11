@@ -14,9 +14,10 @@ from uuid import UUID
 import pytest
 from prometheus_client.parser import text_string_to_metric_families
 
-from deploylab import create_app, experiments
-from deploylab.config import Settings
-from deploylab.runtime import Placement, Runtime
+import experiments
+from config import Settings
+from deploylab import create_app
+from runtime import Placement, Runtime
 
 
 TOKEN = "test-token-for-deploylab-experiments"
@@ -172,7 +173,7 @@ def test_gunicorn_entry_point(tmp_path):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
-    script = ("import runpy; from deploylab import runtime; "
+    script = ("import runpy; import runtime; "
               "runtime.discover_placement = runtime.Placement; "
               "runpy.run_module('deploylab', run_name='__main__')")
     env = {**os.environ, "PORT": str(port), "LOG_LEVEL": "info", "ENABLE_EXPERIMENTS": "true",

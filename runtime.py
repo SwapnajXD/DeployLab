@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from threading import Thread, Timer
 from time import monotonic
 
-from .config import REGION, ZONE
+from config import REGION, ZONE
 
 
 _IMDS_HOST = "169.254.169.254"
