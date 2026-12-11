@@ -1,0 +1,83 @@
+name: Publish validated image to ECR
+
+on:
+  workflow_dispatch:
+    inputs:
+      validation_run_id:
+        description: Successful protected-main Validate and publish image run ID
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  publish-ecr:
+    if: github.event_name == 'workflow_dispatch' && github.ref_protected && github.ref == 'refs/heads/main' && vars.ENABLE_ECR_PUBLICATION == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ecr-publication
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploylab-ecr-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Identify the validated artifact from a trusted run
+        id: validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VALIDATION_RUN_ID: ${{ inputs.validation_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$VALIDATION_RUN_ID" =~ ^[0-9]+$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions"
+          workflow_id=$(gh api "$api/workflows/ci.yml" --jq .id)
+          run=$(gh api "$api/runs/$VALIDATION_RUN_ID")
+          source_commit=$(jq -er --arg repo "$GITHUB_REPOSITORY" --argjson workflow "$workflow_id" '
+            select(.workflow_id == $workflow and .event == "push" and .head_branch == "main"
+                   and (.head_repository.full_name | ascii_downcase) == ($repo | ascii_downcase)
+                   and .status == "completed" and .conclusion == "success")
+            | .head_sha | select(test("^[0-9a-f]{40}$"))' <<< "$run")
+          archive=$(gh api --paginate "$api/runs/$VALIDATION_RUN_ID/artifacts?per_page=100" \
+            | jq -ser '[.[].artifacts[] | select(.expired == false and (.name | test("^validated-image-[0-9]+$")))]
+                        | max_by(.id).name // empty')
+          printf 'archive=%s\nsource_commit=%s\n' "$archive" "$source_commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ steps.validation.outputs.archive }}
+          run-id: ${{ inputs.validation_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/deploylab
+      - uses: aws-actions/configure-aws-credentials@00943011d9042930efac3dcd3a170e4273319bc8 # v5.1.0
+        with:
+          role-to-assume: ${{ vars.ECR_PUBLISH_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-session-name: deploylab-${{ github.run_id }}
+          role-duration-seconds: 900
+          unset-current-credentials: true
+      - name: Publish and verify ECR digest
+        env:
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+          SOURCE_COMMIT: ${{ steps.validation.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ && "$AWS_REGION" =~ ^[a-z0-9-]+$ && -n "$ECR_REPOSITORY" ]]
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$AWS_ACCOUNT_ID"
+          registry="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          trap 'docker logout "$registry"' EXIT
+          aws ecr get-login-password --region "$AWS_REGION" | docker login "$registry" --username AWS --password-stdin
+          python3 scripts/release_image.py ecr "$registry/$ECR_REPOSITORY" "$RUNNER_TEMP/deploylab" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ecr-release-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/deploylab/release.json
+            ${{ runner.temp }}/deploylab/aws-handoff.json
+          if-no-files-found: error

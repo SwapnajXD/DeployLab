@@ -1,10 +1,46 @@
 # DeployLab status
 
-**Milestone 0 complete.** This was a static audit of local checkouts. Milestones 1–5 are pending. Hosted CI, registry permissions, and live AWS/Kubernetes behavior remain unverified.
+**Milestone 0 approved and published** at `6dcdb06`. **Backend, dashboard, container packaging, and local CI validation accepted.** The pre-push review is complete. Hosted CI, registry publication, and live deployments remain pending.
+
+## Milestone 1 backend
+
+- Install the backend dependencies with `python -m pip install -r requirements.txt`. Run with `PORT=3000 python -m deploylab`. The default port is `80`.
+- `/api/runtime` includes the server-generated request ID and responding identity. Kubernetes can inject `POD_NAME` via the Downward API. When pod and EC2 identities are unavailable, the app uses the observed hostname. IMDSv2 discovery runs once in the background with a shared 500 ms deadline for both calls. Missing metadata is represented as `null`.
+- Use `python -m deploylab` for the supported Gunicorn configuration of one threaded worker per container. One worker keeps process and request metrics coherent and shares experiment admission across request threads. Scale by adding containers. Counters and cooldown reset on worker restart.
+- Experiments are disabled by default. When enabled with `ENABLE_EXPERIMENTS=true` and a valid `EXPERIMENT_TOKEN`, the CPU endpoint accepts `{"durationMs": 5}` and the test-log endpoint accepts `{"count": 1}`. Both require a bearer token and share a five-second cooldown and a single in-flight slot. Requests are capped at 1 KiB. CPU work runs in a subprocess with a one-second CPU cap and a two-second wall-clock cap. Test-log requests emit at most ten fixed JSON events.
+- Backend verification passed all 11 pytest tests in 2.15 seconds, including a real Gunicorn process on a local port and IMDSv2 behavior against a loopback fixture.
+
+## Milestone 2 dashboard
+
+- Open `http://localhost:3000/` after starting `PORT=3000 python -m deploylab`. Flask serves local HTML, CSS, and JavaScript. Browser navigation gets the dashboard. Clients without an explicit HTML preference still receive readiness JSON, with HTTP 200 when ready and 503 when unready.
+- The dashboard uses live runtime, release, probe, and experiment endpoints. It samples the overview at 15-second intervals for up to 12 attempts, skips hidden tabs, and offers manual refresh. Each request times out after four seconds.
+- The response console keeps up to 25 entries in page memory. The experiment token is cleared on submit and on page exit. It stays out of the console and browser storage.
+- Validation passed all 13 pytest tests and the JavaScript syntax check. Local headless Chromium verified desktop and mobile layouts, both themes, live requests and probes, console clearing, disabled experiments, token rejection and clearing, cooldown, and successful CPU and log runs.
+- Workstation verification passed for `/`, `/healthz`, `/readyz`, `/api/runtime`, `/version`, and `/metrics`. The operator confirmed Gunicorn startup, real runtime metadata, and structured JSON logging.
+
+## Milestone 3 container packaging
+
+- The original container verification used the official Python 3.14.11 slim Bookworm image pinned to its Docker Hub OCI digest. Production dependencies, including transitive dependencies, use exact versions. The image uses UID/GID `10001` and runs Gunicorn as PID 1. Port `80` is the default and `PORT=3000` selects the GitOps listener. The app uses the runtime’s writable `/dev/shm` for Gunicorn’s temporary files with a read-only root filesystem.
+- Built `deploylab:local-container-check` once on `linux/amd64` and reused image ID `sha256:00d06350e8d6e4193125086dee509f8b351de49aca45d55a6748c8bad867a7de` on both ports. Both runs had all capabilities dropped. Port `3000` also ran with a read-only root filesystem. Verified non-root PID 1, JSON and HTML on `/`, `/healthz`, `/readyz`, `/api/runtime`, `/version`, `/metrics`, and the dashboard JavaScript. Both experiment POSTs returned 404 by default.
+- `/version` matched the OCI version, revision, and creation labels. The verification build used `0.0.0-local.dirty` and recorded `6dcdb06` as the checked-out baseline. Release builds should use a clean source commit and its exact full SHA.
+- Gunicorn JSON logs included the listener, worker startup, SIGTERM, and shutdown messages. Both containers exited cleanly with code `0`, in 1.41 seconds on port `80` and 1.48 seconds on port `3000`. The Docker context allowlists production source and dependencies, and Git ignores the virtual environment and common local credential files.
+
+## CI and image publication
+
+- The [release setup guide](RELEASE.md) records workflow permissions, protected-main and ECR approval requirements, OIDC prerequisites, and the registry-specific evidence format. GHCR and ECR use the same tested archive with independently verified registry digests. The ECR artifact supplies `image_digest` and `source_commit` to the AWS platform’s manual Ansible artifact workflow. Deployments remain separate.
+- Verified each action’s full SHA against its upstream release tag. `actionlint`, Bash and JavaScript syntax checks, and five focused release tests passed locally. The sibling AWS validator accepted a schema-v1 manifest assembled from the generated handoff fields. ShellCheck was unavailable.
+- The initial scan generated an SPDX 2.3 SBOM and blocked the previously verified Bookworm image for fixable `HIGH` findings in Debian packages and pip’s vendored setuptools. The Dockerfile now pins Python 3.14.11 slim Trixie with the fixed Debian package versions and removes build-time pip after dependency installation. [Debian util-linux advisory](https://security-tracker.debian.org/tracker/CVE-2026-53613) and [Debian PAM advisory](https://security-tracker.debian.org/tracker/CVE-2025-6020).
+- Built the updated `linux/amd64` image once for local validation. The same image passed the workflow smoke script on ports `80` and `3000`, generated an SPDX 2.3 SBOM, and returned zero fixable `HIGH` or `CRITICAL` findings under the Trivy gate. Hosted workflow execution, GHCR publication, and ECR OIDC and publication remain unverified.
+
+## Pre-push review
+
+- Reviewed all pending paths and common credential signatures. `.venv`, `.aws`, local dotenv files, and bytecode are ignored. The pending paths contained no matches for credential signatures or generated archives. A dedicated secret scanner was unavailable.
+- Reverified all five action pins against upstream release tags. GHCR requires a successful validation job and a protected `main` push. The separate ECR workflow requires explicit dispatch from protected `main`, the repository opt-in, approval in `ecr-publication`, and OIDC. ECR downloads the validated archive from a prior successful protected-main run. The workflows end with registry publication and evidence artifacts.
+- Both workflow files passed `actionlint`, and all six focused release tests passed after the dispatch change. Local fixture checks confirmed ECR accepts a successful `main` push run and rejects pull requests, a different workflow, failed runs, and missing archives. The [release guide](RELEASE.md) records the Trivy failure and remediation, final scan results, exact push commands, and GitHub settings and verification steps.
 
 ## Repository audit
 
-DeployLab `main` at `72071a9` has origin `SwapnajXD/DeployLab`. It is an Express static page with an `/admin` 404 fallback, binds `0.0.0.0` on `PORT` or `8000`, and ships a Node 20 Alpine Dockerfile that exposes `8000` and has no `USER` directive. The README describes ECS Fargate. There are currently no Flask/Gunicorn files, tests, GitHub Actions workflows, probe routes, release metadata, JSON request logging, or metrics. The AWS platform checkout establishes EC2/ASG, Docker, Ansible over SSM, and ALB as the initial deployment contract.
+The audited DeployLab baseline at `72071a9` had an Express static page with an `/admin` 404 fallback on `PORT` or `8000`, a Node 20 Alpine Dockerfile exposing `8000` with no `USER` directive, and an ECS Fargate README. The AWS platform checkout establishes EC2/ASG, Docker, Ansible over SSM, and ALB as the initial deployment contract.
 
 ## Sibling contracts and gaps
 
