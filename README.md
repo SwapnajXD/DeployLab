@@ -14,6 +14,10 @@ env PORT=3000 .venv/bin/python -m deploylab
 
 Open `http://localhost:3000/`. CPU and test-log experiments are disabled by default.
 
+## Runtime configuration
+
+Set `EC2_INSTANCE_ID` to the actual EC2 instance ID when the deployment supplies it explicitly. DeployLab trims surrounding spaces and tabs and accepts `i-` followed by 8 or 17 lowercase hexadecimal digits. A valid value overrides IMDSv2 for instance identity. Missing or invalid values leave the usual IMDSv2, pod name, and hostname fallbacks in place. Readiness is independent of instance identity.
+
 ## Run in Docker
 
 ```sh
