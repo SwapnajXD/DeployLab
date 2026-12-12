@@ -6,6 +6,7 @@ from os import environ
 
 REGION = r"[a-z]{2}(?:-[a-z0-9]+)+-\d+"
 ZONE = rf"{REGION}(?:[a-z]|-[a-z0-9-]+)"
+INSTANCE_ID = r"i-(?:[a-f0-9]{8}|[a-f0-9]{17})"
 NAME = r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}"
 TOKEN = r"[A-Za-z0-9._~+/=-]{32,256}"
 
@@ -31,6 +32,7 @@ class Settings:
     image_digest: str | None
     experiments: bool
     experiment_token: str = field(repr=False)
+    instance_id: str | None = None
 
     @classmethod
     def load(cls, env=None):
@@ -60,6 +62,7 @@ class Settings:
             token = optional_value(env, "EXPERIMENT_TOKEN", TOKEN)
             if not token:
                 raise ValueError("ENABLE_EXPERIMENTS requires EXPERIMENT_TOKEN")
+        instance_id = (env.get("EC2_INSTANCE_ID") or "").strip(" \t")
         return cls(
             port=port,
             environment=optional_value(env, "APP_ENV", NAME),
@@ -73,4 +76,5 @@ class Settings:
             image_digest=optional_value(env, "IMAGE_DIGEST", r"sha256:[0-9a-f]{64}"),
             experiments=enabled == "true",
             experiment_token=token,
+            instance_id=instance_id if re.fullmatch(INSTANCE_ID, instance_id) else None,
         )

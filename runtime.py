@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from threading import Thread, Timer
 from time import monotonic
 
-from config import REGION, ZONE
+from config import INSTANCE_ID, REGION, ZONE
 
 
 _IMDS_HOST = "169.254.169.254"
@@ -75,7 +75,7 @@ def discover_placement():
         return value if isinstance(value, str) and re.fullmatch(pattern, value) else None
 
     return Placement(field("region", REGION), field("availabilityZone", ZONE),
-                     field("instanceId", r"i-(?:[a-f0-9]{8}|[a-f0-9]{17})"))
+                     field("instanceId", INSTANCE_ID))
 
 
 class Runtime:
@@ -96,12 +96,13 @@ class Runtime:
     def snapshot(self):
         placement = self.placement
         settings = self.settings
+        instance_id = settings.instance_id or placement.instance_id
         return {
             "hostname": self.hostname,
             "platform": self.platform,
-            "instanceId": placement.instance_id,
+            "instanceId": instance_id,
             "podName": settings.pod_name,
-            "respondingInstance": placement.instance_id or settings.pod_name or self.hostname,
+            "respondingInstance": instance_id or settings.pod_name or self.hostname,
             "uptimeSeconds": round(monotonic() - self.started_at, 3),
             "environment": settings.environment,
             "region": settings.region or placement.region,

@@ -78,6 +78,31 @@ def test_runtime_identity_and_fallback(monkeypatch):
     assert make_app().test_client().get("/api/runtime").json["respondingInstance"] == socket.gethostname()
 
 
+@pytest.mark.parametrize(("configured", "expected"), [
+    ("i-0123456789abcdef0", "i-0123456789abcdef0"),
+    (" \ti-0123abcd\t ", "i-0123abcd"),
+    (None, None),
+    ("", None),
+    ("i-0123abc", None),
+    ("i-0123ABCD", None),
+    ("i-0123abcd\n", None),
+])
+def test_ec2_instance_identity_override(configured, expected):
+    env = {} if configured is None else {"EC2_INSTANCE_ID": configured}
+    app = make_app(POD_NAME="deploylab-f8c", **env)
+    client = app.test_client()
+    assert client.get("/readyz").status_code == 200
+    identity = client.get("/api/runtime").json
+    assert identity["instanceId"] == expected
+    assert identity["respondingInstance"] == (expected or "deploylab-f8c")
+
+    discovered_id = "i-76543210"
+    app.extensions["deploylab_runtime"].placement = Placement("us-east-1", "us-east-1a", discovered_id)
+    identity = client.get("/api/runtime").json
+    assert identity["instanceId"] == identity["respondingInstance"] == (expected or discovered_id)
+    assert (identity["region"], identity["availabilityZone"]) == ("us-east-1", "us-east-1a")
+
+
 def test_metrics_and_json_logs(capsys):
     client = make_app().test_client()
     response = client.get("/api/runtime?secret=private-query", headers=AUTH)
