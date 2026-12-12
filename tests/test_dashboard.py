@@ -1,6 +1,6 @@
+from config import Settings
 from deploylab import create_app
-from deploylab.config import Settings
-from deploylab.runtime import Runtime
+from runtime import Runtime
 
 
 def test_root_negotiates_html_without_changing_health_contract(monkeypatch):

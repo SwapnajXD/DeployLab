@@ -12,7 +12,9 @@ RUN python -m pip install --no-cache-dir --no-compile --only-binary=:all: -r req
     && python -m pip check \
     && python -m pip uninstall --yes pip
 
-COPY deploylab/ ./deploylab/
+COPY config.py deploylab.py experiments.py observability.py routes.py runtime.py ./
+COPY static/ ./static/
+COPY templates/ ./templates/
 
 ARG APP_VERSION
 ARG GIT_SHA

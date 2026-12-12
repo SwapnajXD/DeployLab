@@ -7,7 +7,7 @@ from time import monotonic
 
 from flask import Blueprint, abort, g, request
 
-from .observability import event_logger, log_event
+from observability import event_logger, log_event
 
 
 _COOLDOWN = 5

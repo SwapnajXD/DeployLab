@@ -14,9 +14,10 @@ from uuid import UUID
 import pytest
 from prometheus_client.parser import text_string_to_metric_families
 
-from deploylab import create_app, experiments
-from deploylab.config import Settings
-from deploylab.runtime import Placement, Runtime
+import experiments
+from config import Settings
+from deploylab import create_app
+from runtime import Placement, Runtime
 
 
 TOKEN = "test-token-for-deploylab-experiments"
@@ -75,6 +76,31 @@ def test_runtime_identity_and_fallback(monkeypatch):
     assert second.json["availabilityZone"] == "us-east-1a"
     assert second.json["uptimeSeconds"] >= first.json["uptimeSeconds"]
     assert make_app().test_client().get("/api/runtime").json["respondingInstance"] == socket.gethostname()
+
+
+@pytest.mark.parametrize(("configured", "expected"), [
+    ("i-0123456789abcdef0", "i-0123456789abcdef0"),
+    (" \ti-0123abcd\t ", "i-0123abcd"),
+    (None, None),
+    ("", None),
+    ("i-0123abc", None),
+    ("i-0123ABCD", None),
+    ("i-0123abcd\n", None),
+])
+def test_ec2_instance_identity_override(configured, expected):
+    env = {} if configured is None else {"EC2_INSTANCE_ID": configured}
+    app = make_app(POD_NAME="deploylab-f8c", **env)
+    client = app.test_client()
+    assert client.get("/readyz").status_code == 200
+    identity = client.get("/api/runtime").json
+    assert identity["instanceId"] == expected
+    assert identity["respondingInstance"] == (expected or "deploylab-f8c")
+
+    discovered_id = "i-76543210"
+    app.extensions["deploylab_runtime"].placement = Placement("us-east-1", "us-east-1a", discovered_id)
+    identity = client.get("/api/runtime").json
+    assert identity["instanceId"] == identity["respondingInstance"] == (expected or discovered_id)
+    assert (identity["region"], identity["availabilityZone"]) == ("us-east-1", "us-east-1a")
 
 
 def test_metrics_and_json_logs(capsys):
@@ -172,7 +198,7 @@ def test_gunicorn_entry_point(tmp_path):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
-    script = ("import runpy; from deploylab import runtime; "
+    script = ("import runpy; import runtime; "
               "runtime.discover_placement = runtime.Placement; "
               "runpy.run_module('deploylab', run_name='__main__')")
     env = {**os.environ, "PORT": str(port), "LOG_LEVEL": "info", "ENABLE_EXPERIMENTS": "true",

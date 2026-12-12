@@ -1,10 +1,14 @@
-# Include only production requirements and the Flask package sources.
+# Include only production requirements, application modules, and web assets.
 **
 !requirements.txt
-!deploylab/
-!deploylab/*.py
-!deploylab/static/
-!deploylab/static/*.css
-!deploylab/static/*.js
-!deploylab/templates/
-!deploylab/templates/*.html
+!config.py
+!deploylab.py
+!experiments.py
+!observability.py
+!routes.py
+!runtime.py
+!static/
+!static/*.css
+!static/*.js
+!templates/
+!templates/*.html
