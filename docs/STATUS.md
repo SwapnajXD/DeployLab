@@ -33,6 +33,13 @@
 - The initial scan generated an SPDX 2.3 SBOM and blocked the previously verified Bookworm image for fixable `HIGH` findings in Debian packages and pip’s vendored setuptools. The Dockerfile now pins Python 3.14.11 slim Trixie with the fixed Debian package versions and removes build-time pip after dependency installation. [Debian util-linux advisory](https://security-tracker.debian.org/tracker/CVE-2026-53613) and [Debian PAM advisory](https://security-tracker.debian.org/tracker/CVE-2025-6020).
 - Built the updated `linux/amd64` image once for local validation. The same image passed the workflow smoke script on ports `80` and `3000`, generated an SPDX 2.3 SBOM, and returned zero fixable `HIGH` or `CRITICAL` findings under the Trivy gate. Hosted workflow execution, GHCR publication, and ECR OIDC and publication remain unverified.
 
+### AWS demo security refresh (2026-12-28)
+
+- A current scan of the two previously published images found fixable HIGH findings for `CVE-2026-150246` in Debian `login.defs` and `passwd`. PR #4 refreshed the pinned Python 3.14.11 slim Trixie base digest to `sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0`. Both installed packages were independently checked at fixed version `1:4.17.5-0+deb13u1`.
+- All 26 pytest tests, JavaScript syntax checks, both non-root container smoke tests and the current Trivy fixable HIGH/CRITICAL gate passed locally. Protected main [release CI run 52337225097](https://github.com/SwapnajXD/DeployLab/actions/runs/52337225097) passed validation and GHCR publication for commit `ecc5552d8e9e3cdf445d3555cf28ac2e1d22c952`; the published GHCR manifest is `sha256:6240d4d5ac4fea897d84e7c7b515d815f0963bf663234533600452ad8ba8722a`.
+- The AWS platform operator copied that identical immutable image into its dedicated ECR repository and verified the configuration and manifest digests. ECR basic scanning still reported other findings; the configured gate on fixable HIGH/CRITICAL findings passed. AWS runtime acceptance and the separate protected ECR OIDC publication workflow remain open.
+- This documentation update is a release-metadata-only change after the patch. The AWS demo can use the resulting separately validated release to exercise promotion and rollback without deploying either earlier image that failed the current gate.
+
 ## Pre-push review
 
 - Reviewed all pending paths and common credential signatures. `.venv`, `.aws`, local dotenv files, and bytecode are ignored. The pending paths contained no matches for credential signatures or generated archives. A dedicated secret scanner was unavailable.
